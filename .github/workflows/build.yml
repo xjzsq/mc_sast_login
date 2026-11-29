@@ -1,30 +1,143 @@
-# Automatically build the project and run any configured tests for every push
-# and submitted pull request. This can help catch issues that only occur on
-# certain platforms or Java versions, and provides a first line of defence
-# against bad commits.
-
 name: build
-on: [pull_request, push]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: read
 
 jobs:
+  prepare:
+    if: >-
+      !github.event.deleted && (github.event.action != 'closed' ||
+      (github.event.pull_request.merged && github.base_ref == 'main' &&
+      github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+      groups: ${{ steps.plan.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.action == 'closed' && github.event.pull_request.merge_commit_sha || github.sha }}
+      - uses: gradle/actions/wrapper-validation@v4
+      - id: plan
+        name: Select release version and build groups
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          version=$(sed -n 's/^mod_version=//p' gradle.properties)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/dev ]]; then
+            version="$version-dev.$GITHUB_RUN_NUMBER"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+
+          versions = list(json.loads(Path("gradle/minecraft-versions.json").read_text()))
+          groups = []
+          for i in range(0, len(versions), 6):
+              group = versions[i:i + 6]
+              groups.append({"range": f"{group[0]}–{group[-1]}", "versions": group})
+          print("groups=" + json.dumps(groups))
+          PY
+
   build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.prepare.outputs.groups) }}
+    name: Build MC ${{ matrix.group.range }}
     runs-on: ubuntu-24.04
     steps:
-      - name: checkout repository
-        uses: actions/checkout@v4
-      - name: validate gradle wrapper
-        uses: gradle/actions/wrapper-validation@v4
-      - name: setup jdk
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
         with:
-          java-version: '21'
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '25'
           distribution: 'microsoft'
-      - name: make gradle wrapper executable
-        run: chmod +x ./gradlew
-      - name: build
-        run: ./gradlew collectJars
-      - name: capture build artifacts
-        uses: actions/upload-artifact@v4
+      - name: Build per-version JARs
+        env:
+          MC_VERSIONS: ${{ join(matrix.group.versions, ' ') }}
+          MOD_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          read -ra versions <<< "$MC_VERSIONS"
+          tasks=()
+          for version in "${versions[@]}"; do
+            tasks+=(":${version}:collectJars")
+          done
+          ./gradlew "${tasks[@]}" "-Pmod_version=$MOD_VERSION" --max-workers=4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-${{ strategy.job-index }}
+          path: build/libs/*.jar
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: inputs-*
+          path: build/libs/
+          merge-multiple: true
+      - name: Package shared JARs
+        env:
+          MOD_VERSION: ${{ needs.prepare.outputs.version }}
+        run: python3 scripts/package_jars.py "$MOD_VERSION"
+      - uses: actions/upload-artifact@v4
         with:
           name: Artifacts
-          path: build/libs/
+          path: build/distributions/*.jar
+          overwrite: true
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, package]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.merged && github.base_ref == 'main' &&
+      github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Artifacts
+          path: build/distributions/
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.version }}
+        run: |
+          # Refuse to reuse a version already tagged on another commit.
+          git push origin "HEAD:refs/tags/$TAG"
+          flags=(--latest)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" == true ]]; then
+              gh release upload "$TAG" build/distributions/*.jar --clobber
+              gh release edit "$TAG" --draft=false "${flags[@]}"
+            fi
+          else
+            gh release create "$TAG" build/distributions/*.jar --verify-tag \
+              --title "$TAG" --generate-notes "${flags[@]}"
+          fi
