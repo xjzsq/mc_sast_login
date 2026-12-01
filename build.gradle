@@ -1,106 +1,113 @@
 plugins {
-	id 'fabric-loom' version "${loom_version}"
-	id 'maven-publish'
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}" apply false
+    id 'net.fabricmc.fabric-loom' version "${loom_version}" apply false
+    id 'maven-publish'
 }
+
+def minecraftVersion = stonecutter.current.version
+def versionConfig = gradle.ext.minecraftVersions[minecraftVersion]
+def javaVersion = versionConfig.java_version
+def remap = versionConfig.yarn_mappings != null
+def fabricApiVersion = versionConfig.fabric_version
+apply plugin: remap ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
 
 version = project.mod_version
 group = project.maven_group
 
-def minecraftVersion = stonecutter.current.version
-def accesswidener = "sast_login.${minecraftVersion}.accesswidener"
+if (remap) {
+    // Compile against dedicated-server classes. Merged jars also expose client-only members.
+    loom.serverOnlyMinecraftJar()
+}
+if (minecraftVersion == '26.2') {
+    // Loom 1.15 resolves LWJGL from Central, while 26.2's client FreeType fork lives on Mojang's Maven.
+    configurations.named('minecraftLibraries') {
+        exclude group: 'org.lwjgl', module: 'lwjgl-freetype'
+    }
+}
 
 base {
-	archivesName = "${project.archives_base_name}-mc${minecraftVersion}"
-}
-
-repositories {
-	// Add repositories to retrieve artifacts from in here.
-	// You should only use this when depending on other mods because
-	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
-	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
-	// for more information about repositories.
-}
-
-loom {
-    accessWidenerPath = getRootProject().file("src/main/resources/accesswideners/${accesswidener}")
+    archivesName = "${project.archives_base_name}-mc${minecraftVersion}"
 }
 
 dependencies {
-	// To change the versions see the gradle.properties file
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    if (remap) {
+        // The earliest Yarn v2 artifacts reverse the intermediary and named entries.
+        def classifier = stonecutter.eval(minecraftVersion, '<=1.14.2') ? '' : ':v2'
+        mappings "net.fabricmc:yarn:${versionConfig.yarn_mappings}${classifier}"
+    }
 
-	// Fabric API. This is technically optional, but you probably want it anyway.
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-	
-	// JWT verification library used to validate tokens issued by the Egg.js server
-	modImplementation "com.auth0:java-jwt:4.4.0"
-	include "com.auth0:java-jwt:4.4.0"
-	modImplementation "com.fasterxml.jackson.core:jackson-databind:2.14.2"
-	include "com.fasterxml.jackson.core:jackson-databind:2.14.2"
-	modImplementation "com.fasterxml.jackson.core:jackson-core:2.14.2"
-	include "com.fasterxml.jackson.core:jackson-core:2.14.2"
-	modImplementation "com.fasterxml.jackson.core:jackson-annotations:2.14.2"
-	include "com.fasterxml.jackson.core:jackson-annotations:2.14.2"
+    def modConfiguration = remap ? 'modImplementation' : 'implementation'
+    add(modConfiguration, "net.fabricmc:fabric-loader:${project.loader_version}")
+    if (fabricApiVersion) {
+        add(modConfiguration, fabricApi.module('fabric-command-api-v2', fabricApiVersion))
+        add(modConfiguration, fabricApi.module('fabric-lifecycle-events-v1', fabricApiVersion))
+        add(modConfiguration, fabricApi.module('fabric-networking-api-v1', fabricApiVersion))
+    }
+
+    [
+        'com.auth0:java-jwt:4.4.0',
+        'com.fasterxml.jackson.core:jackson-databind:2.14.2',
+        'com.fasterxml.jackson.core:jackson-core:2.14.2',
+        'com.fasterxml.jackson.core:jackson-annotations:2.14.2'
+    ].each { library ->
+        implementation library
+        include library
+    }
 }
 
 processResources {
-	inputs.property "version", project.version
-
-	filesMatching("fabric.mod.json") {
-		expand([
-				version: inputs.properties.version,
-				aw_file: accesswidener,
-				minecraft_version: minecraftVersion
-		])
-	}
+    def resourceProperties = [
+        version: project.version,
+        loader_version: project.loader_version,
+        minecraft_version: minecraftVersion,
+        java_version: javaVersion,
+        fabric_version: fabricApiVersion ?: '',
+        legacy_mixins: fabricApiVersion ? '' : '"PlayerManagerMixin",\n    "DedicatedServerMixin",'
+    ]
+    inputs.properties resourceProperties
+    filesMatching('fabric.mod.json') {
+        if (!fabricApiVersion) {
+            filter { line -> line.trim().startsWith('"fabric-api":') ? null : line }
+        }
+        expand resourceProperties
+    }
+    filesMatching('sast_login.mixins.json') {
+        filter { line -> line.replace('"${legacy_mixins}",', resourceProperties.legacy_mixins) }
+        expand resourceProperties
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 17
-}
-
-tasks.register("collectJars", Copy) {
-	dependsOn build
-
-	from tasks.named("remapJar").flatMap { it.archiveFile }
-
-	into rootProject.layout.buildDirectory.dir("libs")
+    options.release = javaVersion
+    options.encoding = 'UTF-8'
 }
 
 java {
-	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
-	// if it is present.
-	// If you remove this line, sources will not be generated.
-	withSourcesJar()
-
-	sourceCompatibility = JavaVersion.VERSION_17
-	targetCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility = JavaVersion.toVersion(javaVersion)
+    targetCompatibility = JavaVersion.toVersion(javaVersion)
+    withSourcesJar()
 }
 
 jar {
-	inputs.property "archivesName", project.base.archivesName
-
-	from("LICENSE") {
-		rename { "${it}_${inputs.properties.archivesName}"}
-	}
+    inputs.property 'archivesName', project.base.archivesName
+    from(rootProject.file('LICENSE')) {
+        rename { "${it}_${inputs.properties.archivesName}" }
+    }
 }
 
-// configure the maven publication
-publishing {
-	publications {
-		create("mavenJava", MavenPublication) {
-			artifactId = base.archivesName
-			from components.java
-		}
-	}
+tasks.register('collectJars', Copy) {
+    group = 'build'
+    dependsOn tasks.named('check')
+    from tasks.named(remap ? 'remapJar' : 'jar').flatMap { it.archiveFile }
+    into rootProject.layout.buildDirectory.dir('libs')
+}
 
-	// See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
-	repositories {
-		// Add repositories to publish to here.
-		// Notice: This block does NOT have the same function as the block in the top level.
-		// The repositories here will be used for publishing your artifact, not for
-		// retrieving dependencies.
-	}
+publishing {
+    publications {
+        create('mavenJava', MavenPublication) {
+            artifactId = base.archivesName.get()
+            from components.java
+        }
+    }
 }

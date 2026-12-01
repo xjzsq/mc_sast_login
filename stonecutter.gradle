@@ -2,3 +2,10 @@ plugins {
     id "dev.kikugie.stonecutter"
 }
 stonecutter.active "1.21.11"
+
+tasks.register('packageJars', Exec) {
+    group = 'build'
+    description = 'Packages identical Minecraft builds into shared release JARs.'
+    dependsOn subprojects.collect { "${it.path}:collectJars" }
+    commandLine 'python3', 'scripts/package_jars.py', project.mod_version
+}

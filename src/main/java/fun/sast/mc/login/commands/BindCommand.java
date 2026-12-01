@@ -3,31 +3,38 @@ package fun.sast.mc.login.commands;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.mojang.brigadier.CommandDispatcher;
 import fun.sast.mc.login.utils.PlayerAuth;
-import net.minecraft.server.command.ServerCommandSource;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.text.Text;
+import fun.sast.mc.login.utils.JwtVerifier;
+import fun.sast.mc.login.utils.User;
 
 import java.io.IOException;
 import java.util.UUID;
 
-import static com.mojang.brigadier.arguments.StringArgumentType.getString;
-import static com.mojang.brigadier.arguments.StringArgumentType.string;
-import static fun.sast.mc.login.Sast_login.MOD_ID;
-import static fun.sast.mc.login.utils.PremiumChecker.isPremium;
+//? if >= 26.1 {
+/*import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.level.ServerPlayer;
+
+import static net.minecraft.commands.Commands.argument;
+import static net.minecraft.commands.Commands.literal;
+*///?} else {
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.server.network.ServerPlayerEntity;
+
 import static net.minecraft.server.command.CommandManager.argument;
 import static net.minecraft.server.command.CommandManager.literal;
+//?}
 
-import fun.sast.mc.login.utils.JwtVerifier;
-import fun.sast.mc.login.utils.PlayersInfo;
-import fun.sast.mc.login.utils.User;
-import net.minecraft.world.GameMode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import static com.mojang.brigadier.arguments.StringArgumentType.getString;
+import static com.mojang.brigadier.arguments.StringArgumentType.string;
+import static fun.sast.mc.login.Sast_login.LOGGER;
+import static fun.sast.mc.login.Sast_login.completeAuth;
+import static fun.sast.mc.login.utils.MinecraftCompat.feedback;
 
 public class BindCommand {
-    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
-
+    //? if >= 26.1 {
+    /*public static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher) {
+    *///?} else {
     public static void registerCommand(CommandDispatcher<ServerCommandSource> dispatcher) {
+    //?}
         // 通过 /bind <jwt_token> 进行身份验证
         dispatcher.register(literal("bind")
                 .then(argument("token", string())
@@ -40,43 +47,55 @@ public class BindCommand {
                         }
                 ))
                 .executes(ctx -> {
-                    ctx.getSource().sendMessage(Text.literal("Usage: /bind <token>"));
+                    feedback(ctx.getSource(), "Usage: /bind <token>");
                     return 0;
                 }));
     }
 
     private static final JwtVerifier verifier = new JwtVerifier();
 
+    //? if >= 26.1 {
+    /*private static int bind(CommandSourceStack source, String token) throws IOException {
+    *///?} else {
     private static int bind(ServerCommandSource source, String token) throws IOException {
+    //?}
         token = token == null ? "" : token.trim();
         if (token.isEmpty()) {
-            source.sendMessage(Text.literal("绑定失败：token 不能为空！"));
+            feedback(source, "绑定失败：token 不能为空！");
             return 0;
         }
 
+        //? if >= 26.1 {
+        /*ServerPlayer player;
+        *///?} else {
         ServerPlayerEntity player;
+        //?}
         try {
             player = source.getPlayer();
         } catch (Exception e) {
-            source.sendMessage(Text.literal("Command must be run by a player"));
+            feedback(source, "Command must be run by a player");
             return 0;
         }
         if (player == null) {
-            source.sendMessage(Text.literal("Command must be run by a player"));
+            feedback(source, "Command must be run by a player");
             return 0;
         }
 
+        //? if >= 26.1 {
+        /*UUID playerUuid = player.getUUID();
+        *///?} else {
         UUID playerUuid = player.getUuid();
+        //?}
         if (((PlayerAuth) player).sastLogin$isAuthenticated()) {
             LOGGER.info("Player {} is already authenticated, no need to bind again", playerUuid);
-            source.sendMessage(Text.literal("绑定失败：已绑定过账号，无需重复绑定"));
+            feedback(source, "绑定失败：已绑定过账号，无需重复绑定");
             return 0;
         }
 
         JwtVerifier.Result res = verifier.verify(token);
         if (!res.ok) {
             LOGGER.info("Token error: {}", res.error);
-            source.sendMessage(Text.literal("绑定失败：" + res.error));
+            feedback(source, "绑定失败：" + res.error);
             return 0;
         }
 
@@ -88,13 +107,13 @@ public class BindCommand {
 
         if (uuidClaim == null || type == null || userId == null) {
             LOGGER.info("Invalid token: missing required claims (uuid,type,user_id)");
-            source.sendMessage(Text.literal("绑定失败：token 缺少必要的字段 (uuid,type,user_id)"));
+            feedback(source, "绑定失败：token 缺少必要的字段 (uuid,type,user_id)");
             return 0;
         }
 
         if (!playerUuid.toString().equals(uuidClaim)) {
             LOGGER.info("Token UUID does not match player UUID: token {}, player {}", uuidClaim, playerUuid);
-            source.sendMessage(Text.literal("绑定失败：token 中的 UUID 与当前玩家不匹配"));
+            feedback(source, "绑定失败：token 中的 UUID 与当前玩家不匹配");
             return 0;
         }
 
@@ -112,24 +131,12 @@ public class BindCommand {
                 break;
             default:
                 LOGGER.info("Invalid token type: {}", type);
-                source.sendMessage(Text.literal("绑定失败：未知的 type 字段（"+ type +"）"));
+                feedback(source, "绑定失败：未知的 type 字段（"+ type +"）");
                 return 0;
         }
 
-        boolean isPremium = isPremium(player);
-
-        if (!PlayersInfo.exist(playerUuid) && isPremium) {
-            PlayersInfo.put(playerUuid, user);
-            LOGGER.info("User {} created", user.getUuid());
-        }
-        player.changeGameMode(GameMode.SURVIVAL);
-        if (isPremium) {
-            ((PlayerAuth) player).sastLogin$sendPremiumAuthOKMessage();
-        } else {
-            ((PlayerAuth) player).sastLogin$sendAuthOKMessage();
-        }
-        ((PlayerAuth) player).sastLogin$setAuthenticated(true);
-        source.sendMessage(Text.literal("绑定成功：已绑定到 " + type + " 账号 " + name + "（id: " + userId + "）"));
+        completeAuth(player, user);
+        feedback(source, "绑定成功：已绑定到 " + type + " 账号 " + name + "（id: " + userId + "）");
         return 1;
     }
 }

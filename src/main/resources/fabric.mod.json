@@ -3,31 +3,30 @@
 	"id": "sast_login",
 	"version": "${version}",
 	"name": "sast_login",
-	"description": "使用 SAST 飞书 / SAST Link 登录 MC 服务器（MC 1.20.1 Fabric 服务端插件）",
+	"description": "使用 SAST 飞书 / SAST Link 登录 MC 服务器（MC ${minecraft_version} Fabric 服务端插件）",
 	"authors": [
 		"xjzsq"
 	],
 	"contact": {
-		"homepage": "https://xjzsq.cn/",
+		"homepage": "https://xjzsq.ren/",
 		"sources": "https://github.com/xjzsq/mc_sast_login"
 	},
-	"license": "CC0-1.0",
+	"license": "MIT",
 	"icon": "assets/sast_login/icon.png",
-	"environment": "*",
+	"environment": "server",
 	"entrypoints": {
 		"main": [
 			"fun.sast.mc.login.Sast_login"
 		]
 	},
-    "accessWidener": "accesswideners/${aw_file}",
 	"mixins": [
 		"sast_login.mixins.json"
 	],
 	"depends": {
-		"fabricloader": ">=0.13.2",
+		"fabricloader": ">=${loader_version}",
 		"minecraft": "${minecraft_version}",
-		"java": ">=11",
-		"fabric-api": "*"
+		"fabric-api": "*",
+		"java": ">=${java_version}"
 	},
 	"suggests": {}
 }

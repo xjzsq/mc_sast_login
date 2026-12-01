@@ -29,8 +29,7 @@ public class JwtVerifier {
     public JwtVerifier() {
         secret = loadSecret();
         // log secret source for debug (do not log plaintext secret)
-        Sast_login.LOGGER.info("JWT secret loaded successfully, secret: {}", secret);
-        Sast_login.LOGGER.info("JWT secret source (debug): {}", secretSourceInfo);
+        Sast_login.LOGGER.info("JWT secret loaded from {}", secretSourceInfo);
         // primary: use String overload
         Algorithm algorithm = Algorithm.HMAC256(secret);
         verifier = JWT.require(algorithm).build();
@@ -84,7 +83,7 @@ public class JwtVerifier {
         long now = System.currentTimeMillis();
         cleanup(now);
         if (usedTokens.containsKey(hash)) {
-            Sast_login.LOGGER.info("JWT token has been used before, token: {}", token);
+            Sast_login.LOGGER.info("JWT token has been used before");
             return Result.fail("token 已被使用！");
         }
 
@@ -92,11 +91,11 @@ public class JwtVerifier {
         DecodedJWT jwt = tryVerifyWithPrimary(token);
         if (jwt != null) {
             usedTokens.put(hash, now);
-            Sast_login.LOGGER.info("JWT token verified successfully, token: {}", token);
+            Sast_login.LOGGER.info("JWT token verified successfully");
             return Result.ok(jwt);
         }
 
-        Sast_login.LOGGER.info("JWT token verification failed, token: {}", token);
+        Sast_login.LOGGER.info("JWT token verification failed");
         return Result.fail("token 验证失败！");
     }
 
@@ -104,7 +103,7 @@ public class JwtVerifier {
         try {
             return verifier.verify(token);
         } catch (Exception e) {
-            Sast_login.LOGGER.error("JWT token verification failed, token: {}, error: {}", token, e.getMessage());
+            Sast_login.LOGGER.error("JWT token rejected ({})", e.getClass().getSimpleName());
             return null;
         }
     }

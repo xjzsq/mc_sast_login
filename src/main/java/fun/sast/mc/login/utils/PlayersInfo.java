@@ -58,7 +58,7 @@ public class PlayersInfo {
 
     public static void saveInfo() {
         try (BufferedWriter bufferedWriter = Files.newWriter(players, StandardCharsets.UTF_8)) {
-            List<User> users = new ArrayList<>(map.values().stream().toList());
+            List<User> users = new ArrayList<>(map.values());
             bufferedWriter.write(gson.toJson(users));
         } catch (IOException e) {
             throw new RuntimeException(e);

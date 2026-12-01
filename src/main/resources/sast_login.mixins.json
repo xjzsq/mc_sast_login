@@ -1,19 +1,15 @@
 {
   "required": true,
   "package": "fun.sast.mc.login.mixin",
-  "compatibilityLevel": "JAVA_17",
+  "compatibilityLevel": "JAVA_${java_version}",
   "mixins": [
     "CommandManagerMixin",
-    "EntityMixin",
-    "PlayerManagerMixin",
+    "${legacy_mixins}",
     "ServerLoginNetworkHandlerMixin",
     "ServerPlayerEntityMixin",
     "ServerPlayNetworkHandlerMixin"
   ],
   "injectors": {
     "defaultRequire": 1
-  },
-  "overwrites": {
-    "requireAnnotations": true
-	}
+  }
 }

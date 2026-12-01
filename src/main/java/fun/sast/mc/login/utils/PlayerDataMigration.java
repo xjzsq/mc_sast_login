@@ -2,32 +2,43 @@ package fun.sast.mc.login.utils;
 
 import com.google.common.io.Files;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.util.Uuids;
+//? if >= 26.1 {
+/*import net.minecraft.world.level.storage.LevelResource;
+*///?} else if >= 1.16 {
 import net.minecraft.util.WorldSavePath;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+//?} else {
+/*import net.minecraft.world.dimension.DimensionType;
+*///?}
 
 import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
 
-import static fun.sast.mc.login.Sast_login.MOD_ID;
+import static fun.sast.mc.login.Sast_login.LOGGER;
+import static fun.sast.mc.login.utils.MinecraftCompat.offlineUuid;
 
 public class PlayerDataMigration {
-    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
     public static boolean canMigrate(MinecraftServer server, String offlineUsername) {
-        UUID offlineUuid = Uuids.getOfflinePlayerUuid(offlineUsername);
+        UUID offlineUuid = offlineUuid(offlineUsername);
         // 检查玩家数据文件是否存在
-        File playerDataDir = server.getSavePath(WorldSavePath.PLAYERDATA).toFile();
+        File playerDataDir = playerDataDir(server);
         File playerDataFile = new File(playerDataDir, offlineUuid + ".dat");
         return playerDataFile.exists();
     }
     public static boolean migrate(MinecraftServer server, UUID onlineUuid, String offlineUsername) {
-        UUID offlineUuid = Uuids.getOfflinePlayerUuid(offlineUsername);
+        UUID offlineUuid = offlineUuid(offlineUsername);
 
-        File playerDataDir = server.getSavePath(WorldSavePath.PLAYERDATA).toFile();
+        File playerDataDir = playerDataDir(server);
+        //? if >= 26.1 {
+        /*File advancementsDir = server.getWorldPath(LevelResource.PLAYER_ADVANCEMENTS_DIR).toFile();
+        File statsDir = server.getWorldPath(LevelResource.PLAYER_STATS_DIR).toFile();
+        *///?} else if >= 1.16 {
         File advancementsDir = server.getSavePath(WorldSavePath.ADVANCEMENTS).toFile();
         File statsDir = server.getSavePath(WorldSavePath.STATS).toFile();
+        //?} else {
+        /*File advancementsDir = worldDirectory(server, "advancements");
+        File statsDir = worldDirectory(server, "stats");
+        *///?}
 
         String timestamp = String.valueOf(System.currentTimeMillis() / 1000);
 
@@ -36,6 +47,22 @@ public class PlayerDataMigration {
         boolean statsMoved = moveFiles(statsDir, offlineUuid.toString(), onlineUuid.toString(), ".json", "stats", timestamp);
         return dataMoved || advancementsMoved || statsMoved;
     }
+
+    private static File playerDataDir(MinecraftServer server) {
+        //? if >= 26.1 {
+        /*return server.getWorldPath(LevelResource.PLAYER_DATA_DIR).toFile();
+        *///?} else if >= 1.16 {
+        return server.getSavePath(WorldSavePath.PLAYERDATA).toFile();
+        //?} else {
+        /*return worldDirectory(server, "playerdata");
+        *///?}
+    }
+
+    //? if < 1.16 {
+    /*private static File worldDirectory(MinecraftServer server, String directory) {
+        return new File(server.getWorld(DimensionType.OVERWORLD).getSaveHandler().getWorldDir(), directory);
+    }
+    *///?}
 
     public static boolean moveFiles(File parent, String fromUuid, String toUuid, String extName, String kind, String timestamp) {
         File fromFile = new File(parent, fromUuid + extName);
